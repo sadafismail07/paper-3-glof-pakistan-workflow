@@ -1,0 +1,260 @@
+# Figure 7: inundation maps, Shisper
+
+library(terra)
+library(ggplot2)
+library(tidyterra)
+library(ggspatial)
+library(sf)
+library(dplyr)
+library(cowplot)
+library(ggnewscale)
+if (!dir.exists("data/processed/figure_layers"))
+  system2("python", "scripts/figure_scripts/00_prepare_figure_layers.py")
+
+OUT_DIR    <- "figures"
+dir.create(OUT_DIR, showWarnings = FALSE)
+FIG_WIDTH  <- 17.4
+FIG_HEIGHT <- 16.0
+FIG_DPI    <- 800
+BASE_SIZE  <- 9
+L <- "data/processed/figure_layers/fig7"
+
+hs      <- rast(file.path(L, "L27_hillshade_wgs84.tif"))
+d_low   <- rast(file.path(L, "L27_Low_depth_wgs84.tif"))
+d_mid   <- rast(file.path(L, "L27_Mid_depth_wgs84.tif"))
+d_high  <- rast(file.path(L, "L27_High_depth_wgs84.tif"))
+dam_xy  <- st_read("hecras_models/v2_inputs/L27_inflow_BC_v2.shp", quiet = TRUE) |>
+  st_geometry() |> st_union() |> st_centroid() |> st_transform(4326) |>
+  st_coordinates() |> as.numeric()
+
+roads_full   <- st_read("data/processed/figure_layers/maps/osm_roads.gpkg",   quiet = TRUE)
+bridges_full <- st_read("data/processed/figure_layers/maps/osm_bridges.gpkg", quiet = TRUE)
+
+if (file.exists(file.path(L, "L27_roads.gpkg"))) {
+  roads_l27   <- st_read(file.path(L, "L27_roads.gpkg"),   quiet = TRUE)
+  bridges_l27 <- st_read(file.path(L, "L27_bridges.gpkg"), quiet = TRUE)
+  roads <- rbind(roads_full[,   attr(roads_full,   "sf_column")],
+                 roads_l27[,    attr(roads_l27,    "sf_column")]) |>
+    st_make_valid() |> distinct(.keep_all = TRUE)
+  bridges <- rbind(bridges_full[, attr(bridges_full, "sf_column")],
+                   bridges_l27[,  attr(bridges_l27,  "sf_column")]) |>
+    st_make_valid() |> distinct(.keep_all = TRUE)
+} else {
+  roads   <- roads_full
+  bridges <- bridges_full
+}
+cat("  Roads:", nrow(roads), " Bridges:", nrow(bridges), "
+")
+cat("  All loaded\n")
+
+cat("  Disaggregating depth rasters...\n")
+d_low  <- disagg(d_low,  fact = 5, method = "bilinear")
+d_mid  <- disagg(d_mid,  fact = 5, method = "bilinear")
+d_high <- disagg(d_high, fact = 5, method = "bilinear")
+d_low[d_low   < 0.01] <- NA
+d_mid[d_mid   < 0.01] <- NA
+d_high[d_high < 0.01] <- NA
+cat("  Done\n")
+
+classify_depth <- function(r) {
+  m <- matrix(c(
+     0,   3,  1,
+     3,   7,  2,
+     7,  15,  3,
+    15, 100,  4
+  ), ncol = 3, byrow = TRUE)
+  classify(r, m, right = TRUE)
+}
+
+d_low_cls  <- classify_depth(d_low)
+d_mid_cls  <- classify_depth(d_mid)
+d_high_cls <- classify_depth(d_high)
+
+levels(d_low_cls)  <- data.frame(id = 1:4, depth = c("1","2","3","4"))
+levels(d_mid_cls)  <- data.frame(id = 1:4, depth = c("1","2","3","4"))
+levels(d_high_cls) <- data.frame(id = 1:4, depth = c("1","2","3","4"))
+
+hs_ext <- ext(hs)
+xlim <- c(as.numeric(hs_ext[1]), as.numeric(hs_ext[2]))
+ylim <- c(as.numeric(hs_ext[3]), as.numeric(hs_ext[4]))
+
+map_bbox <- st_as_sfc(st_bbox(c(
+  xmin = xlim[1], ymin = ylim[1],
+  xmax = xlim[2], ymax = ylim[2]
+), crs = st_crs(4326)))
+
+roads   <- suppressWarnings(st_intersection(roads,   map_bbox))
+bridges <- suppressWarnings(st_intersection(bridges, map_bbox))
+cat("  Roads after clip:", nrow(roads), "
+")
+cat("  Bridges after clip:", nrow(bridges), "
+")
+cat("  Map extent: lon", round(xlim, 3), " lat", round(ylim, 3), "
+")
+
+depth_cols <- c(
+  "1" = "#7FC1DE",
+  "2" = "#4A90C4",
+  "3" = "#1B4F8A",
+  "4" = "#1A1147"
+)
+
+depth_labels <- c(
+  "1" = "0 - 3 m",
+  "2" = "3 - 7 m",
+  "3" = "7 - 15 m",
+  "4" = "> 15 m"
+)
+
+theme_fig <- function(base_size = BASE_SIZE) {
+  theme_minimal(base_size = base_size) +
+    theme(
+      panel.grid        = element_blank(),
+      panel.background  = element_rect(fill = "white", colour = NA),
+      panel.border      = element_rect(fill = NA, colour = "grey20", linewidth = 0.4),
+      plot.background   = element_rect(fill = "white", colour = NA),
+      axis.title        = element_blank(),
+      axis.text.y       = element_text(size = base_size - 1.5),
+      axis.text.x       = element_text(size = base_size - 1.5, angle = 45, hjust = 1),
+      legend.title      = element_text(size = base_size, face = "bold"),
+      legend.text       = element_text(size = base_size - 1),
+      legend.key        = element_blank(),
+      legend.key.size   = unit(0.3, "cm"),
+      legend.background = element_rect(fill = alpha("white", 0.85), colour = NA),
+      plot.margin       = margin(1, 1, 1, 1, "mm"),
+      plot.title        = element_text(size = base_size, face = "bold",
+                                       margin = margin(0, 0, 2, 0))
+    )
+}
+
+build_inundation_panel <- function(depth_cls, title, show_legend = FALSE,
+                                   show_scalebar = FALSE, show_north = FALSE,
+                                   show_xaxis = TRUE, show_yaxis = TRUE) {
+  p <- ggplot() +
+
+    # Hillshade base
+    geom_spatraster(data = hs, show.legend = FALSE) +
+    scale_fill_gradient(low = "grey10", high = "white",
+                        na.value = "transparent", guide = "none") +
+
+    ggnewscale::new_scale_fill() +
+
+    # Depth classes
+    geom_spatraster(data = depth_cls, show.legend = show_legend) +
+    scale_fill_manual(
+      values       = depth_cols,
+      labels       = depth_labels,
+      name         = "Max depth",
+      na.value     = "transparent",
+      na.translate = FALSE,
+      drop         = FALSE,
+      guide        = guide_legend(override.aes = list(linetype = 0))
+    ) +
+
+    geom_sf(data      = roads |> mutate(lbl = "KKH / Roads"),
+            aes(colour = lbl),
+            linewidth  = 0.3,
+            show.legend = show_legend,
+            key_glyph  = "path") +
+    scale_colour_manual(
+      name   = NULL,
+      values = c("KKH / Roads" = "grey15"),
+      guide  = guide_legend(
+        override.aes = list(
+          fill      = NA,
+          shape     = NA,
+          linewidth = 0.5,
+          linetype  = "solid"
+        )
+      )
+    ) +
+
+    # Bridges
+    geom_sf(data = bridges, colour = "#E31A1C", shape = 17, size = 1.2) +
+
+    # Shisper ice dam / breach inflow (glacier terminus)
+    annotate("point", x = dam_xy[1], y = dam_xy[2], shape = 21,
+             size = 2, fill = "white", colour = "black", stroke = 0.5) +
+    annotate("text", x = dam_xy[1], y = dam_xy[2] - 0.002, label = "Shisper ice dam",
+             size = 1.6, fontface = "bold", vjust = 1) +
+
+    coord_sf(xlim = xlim, ylim = ylim, expand = FALSE) +
+    ggtitle(title) +
+    theme_fig()
+
+  if (!show_legend) p <- p + theme(legend.position = "none")
+  if (!show_xaxis)  p <- p + theme(axis.text.x = element_blank())
+  if (!show_yaxis)  p <- p + theme(axis.text.y = element_blank())
+
+  if (show_scalebar) {
+    p <- p + annotation_scale(
+      location   = "bl", width_hint = 0.15,
+      pad_x      = unit(0.2, "cm"), pad_y = unit(0.2, "cm"),
+      text_cex   = 0.5, line_width = 0.4, height = unit(0.1, "cm")
+    )
+  }
+
+  if (show_north) {
+    p <- p + annotation_north_arrow(
+      location    = "tr", which_north = "true",
+      height      = unit(0.5, "cm"), width = unit(0.4, "cm"),
+      pad_x       = unit(0.1, "cm"), pad_y = unit(0.1, "cm"),
+      style       = north_arrow_fancy_orienteering(text_size = 4)
+    )
+  }
+
+  return(p)
+}
+
+
+p_low <- build_inundation_panel(
+  d_low_cls, "(a) Low (10.2 M m³)",
+  show_north = TRUE, show_xaxis = FALSE, show_yaxis = TRUE
+)
+
+p_mid <- build_inundation_panel(
+  d_mid_cls, "(b) Mid (16.6 M m³)",
+  show_xaxis = FALSE, show_yaxis = FALSE
+)
+
+# Bottom row: High
+p_high <- build_inundation_panel(
+  d_high_cls, "(c) High (23.0 M m³)",
+  show_scalebar = TRUE, show_xaxis = TRUE, show_yaxis = TRUE
+)
+
+# Shared legend
+p_legend_source <- build_inundation_panel(
+  d_high_cls, "",
+  show_legend = TRUE, show_xaxis = FALSE, show_yaxis = FALSE
+)
+legend_grob <- cowplot::get_legend(p_legend_source)
+
+p_top <- plot_grid(
+  p_low, p_mid,
+  ncol       = 2,
+  rel_widths = c(1, 0.88)
+)
+
+p_bot <- plot_grid(
+  p_high, legend_grob,
+  ncol       = 2,
+  rel_widths = c(1, 0.35)   # High panel dominates; legend floats right
+)
+
+p_final <- plot_grid(
+  p_top, p_bot,
+  ncol        = 1,
+  rel_heights = c(1, 1)
+)
+
+ggsave(file.path(OUT_DIR, "Figure_7.png"), p_final,
+       width = FIG_WIDTH, height = FIG_HEIGHT, units = "cm",
+       dpi = FIG_DPI, bg = "white")
+
+ggsave(file.path(OUT_DIR, "Figure_7.tiff"), p_final,
+       width = FIG_WIDTH, height = FIG_HEIGHT, units = "cm",
+       dpi = FIG_DPI, bg = "white", compression = "lzw")
+
+cat("Done! Saved to", OUT_DIR, "
+")

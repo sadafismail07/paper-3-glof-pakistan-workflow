@@ -1,0 +1,24 @@
+# Create the project folders
+
+folders <- c(
+  "data/raw",
+  "data/processed",
+  "scripts/analysis",
+  "scripts/gee",
+  "scripts/qgis",
+  "figures",
+  "docs",
+  "hecras",
+  "outputs"
+)
+
+for (f in folders) {
+  if (!dir.exists(f)) {
+    dir.create(f, recursive = TRUE)
+    cat("Created:", f, "\n")
+  } else {
+    cat("Already exists:", f, "\n")
+  }
+}
+
+cat("\nFolder structure ready inside:", getwd(), "\n")

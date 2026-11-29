@@ -1,0 +1,35 @@
+{
+  "title": "GLOF prioritisation and hydrodynamic simulation in Gilgit-Baltistan and Chitral, northern Pakistan: a reproducible open-data workflow",
+  "description": "Scripts (R, Python, Google Earth Engine), HEC-RAS 2D model inputs and figures for a glacial lake outburst flood (GLOF) study in Gilgit-Baltistan and Chitral, northern Pakistan. Released under the MIT License.",
+  "creators": [
+    {
+      "name": "Ismail, Sadaf",
+      "affiliation": "Kyoto University",
+      "orcid": "0009-0004-5981-0793"
+    },
+    {
+      "name": "Yamashiki, Yosuke",
+      "affiliation": "Kyoto University"
+    }
+  ],
+  "license": {
+    "id": "MIT"
+  },
+  "upload_type": "software",
+  "keywords": [
+    "glacial lake outburst flood",
+    "GLOF",
+    "Pakistan",
+    "Karakoram",
+    "Gilgit-Baltistan",
+    "Chitral",
+    "hydrodynamic modelling",
+    "HEC-RAS",
+    "hazard mapping",
+    "reproducible workflow",
+    "ice-dammed lake",
+    "surge-type glacier"
+  ],
+  "language": "eng",
+  "access_right": "open"
+}
